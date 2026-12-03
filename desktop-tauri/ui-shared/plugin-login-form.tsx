@@ -91,6 +91,7 @@ export function PluginLoginBrowser({ method, provider, desktop, value, onChange,
   disabled?: boolean
 }): React.ReactElement | null {
   if (method.type !== 'oauth' || method.browserMode === 'none' || method.localOnly && !method.embeddedOnly) return null
+  const isolatedEdge = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
   const embeddedOnly = method.embeddedOnly
   const choice = desktop && !embeddedOnly && (!method.browserMode || method.browserMode === 'choice')
   if (!choice) return null
@@ -99,7 +100,7 @@ export function PluginLoginBrowser({ method, provider, desktop, value, onChange,
     <SegmentedControl className='plugin-login-browser-choice' aria-label={t('网页登录的打开方式')}
       value={embeddedOnly ? 'embedded' : value} disabled={disabled} onValueChange={onChange}
       options={[{ value: 'embedded', label: t('内置窗口') },
-        { value: 'external', label: t('系统浏览器') }]} />
+        { value: 'external', label: isolatedEdge ? t('独立 Edge') : t('系统浏览器') }]} />
   </div>
 }
 
@@ -143,3 +144,4 @@ export function PluginLoginSecurity(): React.ReactElement {
     </svg>{t('凭证仅用于当前账号的登录和保存')}
   </p>
 }
+

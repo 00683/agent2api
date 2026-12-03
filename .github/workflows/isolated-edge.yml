@@ -1,0 +1,59 @@
+name: Isolated Edge gateway
+on:
+  push:
+    branches: [fix/isolated-edge-361-20261203]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-tauri/src-tauri -> ../../target
+          key: isolated-edge-windows
+      - name: Build and typecheck desktop and mobile interfaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix desktop-tauri/ui-kit ci
+          npm --prefix desktop-tauri/ui-islands ci
+          npm --prefix desktop-tauri/mobile ci
+          npm --prefix desktop-tauri/ui-islands run build
+          npm --prefix desktop-tauri/mobile run build
+      - name: Test isolated login profiles on Windows
+        working-directory: desktop-tauri/src-tauri
+        run: cargo test --release --locked -p workbuddy-proxy-desktop --lib login_profile::tests
+      - name: Package Windows using the official build command
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix desktop-tauri ci
+          npm --prefix desktop-tauri run build
+      - name: Record build identity
+        shell: pwsh
+        run: |
+          $record = [ordered]@{
+            baseVersion = '3.6.1'
+            feature = 'isolated-edge-login'
+            commit = (git rev-parse HEAD).Trim()
+            sha256 = (Get-FileHash target/release/agent2api.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          $record | ConvertTo-Json | Set-Content -Encoding utf8 isolated-edge-build.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: isolated-edge-gateway-windows
+          path: |
+            target/release/agent2api.exe
+            target/release/bundle/nsis/*.exe
+            desktop-tauri/ui/**
+            isolated-edge-build.json
+          if-no-files-found: error
+          retention-days: 7
+

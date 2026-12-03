@@ -1549,6 +1549,9 @@ async fn run_dynamic_login(
         if mode == "external" {
             let mut browser_opened = false;
             if auto_open_browser && std::env::var("WORKBUDDY_SKIP_OPEN_BROWSER").as_deref() != Ok("1") {
+                #[cfg(windows)]
+                crate::login_profile::open_isolated_edge(auth_url)?;
+                #[cfg(not(windows))]
                 open_in_browser(auth_url)?;
                 browser_opened = true;
             }
@@ -2749,3 +2752,4 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
         .map(|_| ())
         .map_err(|error| format!("打开系统浏览器失败: {error}"))
 }
+

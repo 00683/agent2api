@@ -57,3 +57,138 @@ impl Drop for LoginProfile {
         });
     }
 }
+
+
+/// Windows 网页授权单独使用 Edge，不经过系统 URL 关联或日常浏览器目录。
+/// 目录的所有权交给浏览器等待线程；授权轮询结束不会提前删正在使用的资料。
+#[cfg(windows)]
+pub fn open_isolated_edge(url: &str) -> Result<(), String> {
+    let executable = ["PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|root| PathBuf::from(root).join("Microsoft").join("Edge").join("Application").join("msedge.exe"))
+        .find(|path| path.is_file())
+        .ok_or("未找到 Microsoft Edge，请安装 Edge 后重试")?;
+    let profile = LoginProfile::new()?;
+    let mut command = edge_command(&executable, profile.path(), url);
+    let child = command.spawn().map_err(|_| "启动独立 Edge 登录窗口失败".to_string())?;
+    watch_edge(child, profile)
+}
+
+#[cfg(windows)]
+fn edge_command(executable: &Path, profile: &Path, url: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+
+    let mut command = std::process::Command::new(executable);
+    let mut user_data_dir = std::ffi::OsString::from("--user-data-dir=");
+    user_data_dir.push(profile);
+    command
+        .arg(user_data_dir)
+        .args(["--no-first-run", "--no-default-browser-check", "--disable-background-mode", "--new-window"])
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x08000000); // CREATE_NO_WINDOW：不为启动过程弹出控制台。
+    command
+}
+
+#[cfg(windows)]
+fn watch_edge(mut child: std::process::Child, profile: LoginProfile) -> Result<(), String> {
+    use base64::Engine;
+    use std::os::windows::process::CommandExt;
+
+    // 清理进程独立于桌面壳，用户先退出网关、后关 Edge 时也能回收目录。
+    // 路径仅来自本次创建的随机目录，使用 LiteralPath，不接受 URL 或其它外部路径。
+    let path = profile.path().to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "$edgeProcessId = {pid}; $edgeProfilePath = '{path}'; \
+         Wait-Process -Id $edgeProcessId -ErrorAction SilentlyContinue; \
+         for ($cleanupAttempt = 0; $cleanupAttempt -lt 40; $cleanupAttempt++) {{ \
+           if (-not (Test-Path -LiteralPath $edgeProfilePath)) {{ exit 0 }}; \
+           try {{ Remove-Item -LiteralPath $edgeProfilePath -Recurse -Force -ErrorAction Stop; exit 0 }} \
+           catch {{ Start-Sleep -Milliseconds 250 }} \
+         }}; exit 1",
+        pid = child.id(),
+    );
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
+    let powershell = std::env::var_os("SYSTEMROOT")
+        .map(PathBuf::from)
+        .ok_or("无法定位 Windows 登录目录清理程序")?
+        .join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
+    let cleanup = std::process::Command::new(powershell)
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand"])
+        .arg(encoded)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x08000000)
+        .spawn();
+    match cleanup {
+        Ok(_) => {
+            // 外部清理进程已接管目录；不能再由桌面壳的 Drop 提前清理。
+            std::mem::forget(profile);
+            Ok(())
+        }
+        Err(_) => {
+            // 只结束本次创建的浏览器，不按进程名结束其它 Edge 窗口。
+            let _ = child.kill();
+            let _ = child.wait();
+            Err("启动独立 Edge 登录目录清理程序失败".into())
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_login_gets_a_fresh_empty_profile() {
+        let first = LoginProfile::new().unwrap();
+        std::fs::write(first.path().join("previous-login"), b"account-one").unwrap();
+        let second = LoginProfile::new().unwrap();
+        assert_ne!(first.path(), second.path());
+        assert!(first.path().is_dir() && second.path().is_dir());
+        assert_eq!(std::fs::read_dir(second.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn edge_keeps_the_complete_authorization_url_and_own_profile() {
+        let profile = Path::new(r"C:\login tests\own-profile");
+        let url = "https://www.workbuddy.ai/login?state=one&redirect=https%3A%2F%2Fexample.com%2F#login";
+        let command = edge_command(Path::new(r"C:\Edge\msedge.exe"), profile, url);
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(command.get_program(), std::ffi::OsStr::new(r"C:\Edge\msedge.exe"));
+        assert_eq!(args[0], std::ffi::OsStr::new(r"--user-data-dir=C:\login tests\own-profile"));
+        assert_eq!(args.last().unwrap(), &std::ffi::OsStr::new(url));
+        assert!(args.contains(&std::ffi::OsStr::new("--new-window")));
+        assert!(!args.iter().any(|arg| arg.to_string_lossy().contains("remote-debugging")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn closing_the_owned_process_removes_only_its_profile() {
+        use std::os::windows::process::CommandExt;
+
+        let profile = LoginProfile::new().unwrap();
+        let path = profile.path().to_path_buf();
+        let other = LoginProfile::new().unwrap();
+        let other_path = other.path().to_path_buf();
+        let child = std::process::Command::new(std::env::var_os("COMSPEC").unwrap())
+            .args(["/D", "/C", "exit", "0"])
+            .creation_flags(0x08000000)
+            .spawn().unwrap();
+        watch_edge(child, profile).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while path.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(!path.exists());
+        assert!(other_path.is_dir());
+    }
+}
+
