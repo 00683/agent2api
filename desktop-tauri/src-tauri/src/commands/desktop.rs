@@ -283,13 +283,19 @@ pub fn open_update_download_dir(path: Option<String>) -> Result<Value, String> {
 /// `cmd /C start` 会把 URL 里的 `&` 当命令分隔符，带查询串的链接会被截断，
 /// 而且控制台窗口会闪一下。
 #[tauri::command]
-pub fn open_release_page(url: String) -> Result<Value, String> {
+pub fn open_release_page(url: String, login_network: Option<String>) -> Result<Value, String> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("https://")
         || trimmed.starts_with("http://")
         || trimmed.starts_with("ccswitch://"))
     {
         return Err("只允许打开 http(s) 或 ccswitch:// 链接".to_string());
+    }
+    #[cfg(windows)]
+    if let Some(id)=login_network {
+        if trimmed.starts_with("ccswitch://") {return Err("登录只接受网页地址".into());}
+        crate::login_profile::open_isolated_edge(trimmed,crate::login_profile::login_route(&id)?)?;
+        return Ok(json!({"opened":true}));
     }
     crate::login::open_in_browser(trimmed)?;
     Ok(json!({ "url": trimmed }))

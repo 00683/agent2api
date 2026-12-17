@@ -260,7 +260,7 @@ pub(super) fn is_fatal_cookie_read_error(message: &str) -> bool {
 /// 动态流程独立于旧 Cookie/自定义协议支路；空 URL 也有流程，只跳过开页。
 pub(super) async fn run_dynamic_login(
     app: &AppHandle, target: &LoginTarget, provider: &str, flow: &str, auth_url: &str, mode: &str, auto_open_browser: bool,
-    started: &Value, instructions: &str,
+    started: &Value, instructions: &str, login_route: Option<url::Url>,
 ) -> Result<Value, String> {
     let mut profile = None;
     let mut window = None;
@@ -300,6 +300,9 @@ pub(super) async fn run_dynamic_login(
         if mode == "external" {
             let mut browser_opened = false;
             if auto_open_browser && std::env::var("WORKBUDDY_SKIP_OPEN_BROWSER").as_deref() != Ok("1") {
+                #[cfg(windows)]
+                crate::login_profile::open_isolated_edge(auth_url,login_route.clone())?;
+                #[cfg(not(windows))]
                 open_in_browser(auth_url)?;
                 browser_opened = true;
             }
@@ -420,6 +423,7 @@ pub(super) async fn run_dynamic_login(
             let built = if provider == "doubaowork" {
                 built.initialization_script(crate::doubaowork_login::capture_script())
             } else { built };
+            let built = match login_route {Some(proxy)=>built.proxy_url(proxy),None=>built};
             let built = built.build().map_err(|_| "打开登录窗口失败")?;
             let handle = app.clone();
             let state = flow.to_string();
