@@ -288,6 +288,13 @@ pub(super) async fn run_dynamic_login(
         if mode == "external" {
             let mut browser_opened = false;
             if auto_open_browser && std::env::var("WORKBUDDY_SKIP_OPEN_BROWSER").as_deref() != Ok("1") {
+                #[cfg(windows)]
+                {
+                    let url = auth_url.to_owned();
+                    tokio::task::spawn_blocking(move || crate::login_profile::open_isolated_edge(&url))
+                        .await.map_err(|_| "独立 Edge 登录启动任务异常".to_string())??;
+                }
+                #[cfg(not(windows))]
                 open_in_browser(auth_url)?;
                 browser_opened = true;
             }
