@@ -59,6 +59,7 @@ export type LoginOptions = {
   proxy?: unknown
   requestId?: string
   /** 使用系统浏览器时是否自动打开默认浏览器（默认 true；false 表示仅生成链接供复制）。 */
+  loginNetwork?: string
   autoOpenBrowser?: boolean
 }
 

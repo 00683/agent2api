@@ -112,7 +112,7 @@ pub async fn start_with_options(
 ) -> Result<Value, String> {
     let provider = provider.trim().to_string();
     if provider.is_empty() { return Err("缺少提供商身份，请从添加账号页面重新选择".into()); }
-    let Some(options) = options.filter(|value| value.is_object()) else {
+    let Some(mut options) = options.filter(|value| value.is_object()) else {
         return Err("请从添加账号页面选择当前提供商声明的登录方式；旧版默认登录入口已停止支持。".into());
     };
     if options.get("methodIndex").and_then(Value::as_u64)
@@ -120,6 +120,10 @@ pub async fn start_with_options(
         return Err("登录方式索引必须是非负安全整数".into());
     }
     let target = LoginTarget::current(connection.as_deref())?;
+    let selected=options.as_object_mut().and_then(|v|v.remove("loginNetwork"));
+    let network=selected.as_ref().and_then(Value::as_str).unwrap_or("default");
+    if target.is_remote() && network!="default" {return Err("远程网关不支持本机登录网络".into());}
+    let login_route=crate::login_profile::login_route(network)?;
     if provider == "deepseek-web" {
         if current_login(app).is_some() {
             return Err("已有登录流程在进行，请先完成当前登录或等待超时".into());
@@ -127,7 +131,7 @@ pub async fn start_with_options(
         if mode == "external" {
             return Err("DeepSeek 自动网页登录需要桌面内嵌窗口；系统浏览器登录后请使用粘贴令牌。".into());
         }
-        return crate::deepseek_login::start(app, &options, &target).await;
+        return crate::deepseek_login::start(app, &options, &target, login_route).await;
     }
     target.wait_ready().await?;
     let provider = provider.as_str();
@@ -279,11 +283,12 @@ pub async fn start_with_options(
         if !instructions.is_empty() { instructions.push('\n'); }
         instructions.push_str("此登录方式只支持系统浏览器，已按提供商要求打开；不会伪装成内嵌窗口。");
     }
+    let _route_guard=crate::login_profile::RouteGuard::bind(flow,login_route.clone());
     emit_login_progress(app, flow, &started, &instructions, None);
     let result = if managed {
         managed_wait::wait(app, &target, provider, flow, &started, &instructions, request_generation).await
     } else {
-        run_dynamic_login(app, &target, provider, flow, auth_url, mode_id, auto_open_browser, &started, &instructions).await
+        run_dynamic_login(app, &target, provider, flow, auth_url, mode_id, auto_open_browser, &started, &instructions, login_route).await
     };
     if !managed && result.as_ref().map(|value| value.get("ok").and_then(Value::as_bool)) != Ok(Some(true)) {
         let _ = target.call("POST", "/api/session/login/cancel", Some(&json!({ "state": flow }))).await;

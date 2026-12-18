@@ -68,6 +68,7 @@ pub(crate) async fn start(
     app: &AppHandle,
     options: &Value,
     target: &crate::login::LoginTarget,
+    login_route: Option<url::Url>,
 ) -> Result<Value, String> {
     if options.get("methodIndex").and_then(Value::as_u64) != Some(1) {
         return Err("DeepSeek 网页登录方式索引无效".into());
@@ -77,7 +78,7 @@ pub(crate) async fn start(
     let proxy = if target.is_remote() {
         None
     } else {
-        window_proxy(options.get("proxy"))?
+        login_route
     };
     let started = target.call("POST", "/api/session/login/start", Some(&json!({
         "provider": "deepseek-web", "methodIndex": 1, "mode": "embedded",

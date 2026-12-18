@@ -198,7 +198,9 @@ pub async fn open_managed_login(
                 });
             }
             tauri::webview::NewWindowResponse::Deny
-        }).build().map_err(|_| "打开内嵌登录窗口失败")?;
+        });
+    let window=match crate::login_profile::managed_route(&flow)? {Some(proxy)=>window.proxy_url(proxy),None=>window};
+    let window=window.build().map_err(|_| "打开内嵌登录窗口失败")?;
     let closed = Arc::new(AtomicBool::new(false));
     let user_closed = closed.clone();
     let close_flow = flow.clone();

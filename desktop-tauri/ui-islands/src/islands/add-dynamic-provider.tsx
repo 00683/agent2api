@@ -23,7 +23,8 @@ import { PluginLoginInteraction, type LoginRequest } from '../../../ui-shared/pl
 import { PluginDesktopImport } from '../../../ui-shared/plugin-desktop-import'
 import { getPluginStartup, subscribePluginStartup } from '../../../ui-shared/plugin-startup'
 import { managedLoginSourceGeneration, MANAGEMENT_SESSION_CHANGE, type ManagedLoginScope } from '../../../ui-shared/plugin-login-managed'
-import { PluginLoginBrowser, PluginLoginFields, PluginLoginMethodPicker, PluginLoginSecurity } from '../../../ui-shared/plugin-login-form'
+import { shared as poolBridge } from './accounts-shared'
+import { LoginNetwork, PluginLoginBrowser, PluginLoginFields, PluginLoginMethodPicker, PluginLoginSecurity } from '../../../ui-shared/plugin-login-form'
 import { PluginLoginExternalLink } from '../../../ui-shared/plugin-login-external-link'
 import { useLoginNoAutoOpen } from '../../../ui-shared/login-browser-prefs'
 import {
@@ -127,6 +128,31 @@ export function DynamicProviderBlock({
   const loadedAvailability = React.useRef('')
   const localActionsAvailable = !isRemoteServer && shared().workbuddyDesktop?.platform === 'windows'
     && Boolean(shared().__TAURI_INTERNALS__?.invoke) && accountProviderAvailable(provider)
+  const [loginNetwork, setLoginNetwork] = React.useState('default')
+  const [loginPools, setLoginPools] = React.useState<{value: string; label: string}[]>([])
+  const networkEnabled = !isRemoteServer && shared().workbuddyDesktop?.platform === 'windows'
+  React.useEffect(() => {
+    if (!active || !networkEnabled) return
+    let disposed = false
+    setLoginNetwork('default')
+    setLoginPools([])
+    void poolBridge().workbuddyDesktop?.getProxyPool?.().then(data => {
+      if (disposed) return
+      setLoginPools((data?.items || []).flatMap(item => {
+        const r = item.resolved
+        if (!item.enabled || !r?.port || r.port === 21021 || !['localhost','127.0.0.1'].includes(r.host || '')
+          || !['http','mixed','socks5'].includes(r.protocol || '')) return []
+        return [{value: item.id, label: (item.name || '本机代理') + ' · ' + r.port}]
+      }))
+    }).catch(() => { if (!disposed) toast(t('登录出口池加载失败'), 'warn') })
+    return () => { disposed = true }
+  }, [active, networkEnabled, provider])
+  async function openLoginLink(url: string) {
+    if (!networkEnabled) return openExternal(url)
+    const bridge = shared().__TAURI_INTERNALS__
+    if (!bridge?.invoke) throw new Error(t('桌面运行时不可用'))
+    await bridge.invoke('open_release_page', { url, loginNetwork })
+  }
   const localAction = localActionsAvailable && methodsState.phase === 'ready' && provider === 'chatglm' ? 'local:chatglm-import' : ''
   const zcodeSwitchAction = methodsState.phase === 'ready' && (provider === 'zcode' || provider === 'zcode-intl')
     ? 'local:zcode-switch-import' : ''
@@ -151,8 +177,8 @@ export function DynamicProviderBlock({
     && method.browserMode !== 'none' && method.browserMode !== 'plugin'
     && !method.localOnly && (!isDesktop || method.browserMode === 'external' || mode === 'external'),
   )
-  const snapshot = React.useRef({ method, inputs, mode, proxyDraft, noAutoOpen, usesExternalBrowser })
-  snapshot.current = { method, inputs, mode, proxyDraft, noAutoOpen, usesExternalBrowser }
+  const snapshot = React.useRef({ method, inputs, mode, proxyDraft, loginNetwork, noAutoOpen, usesExternalBrowser })
+  snapshot.current = { method, inputs, mode, proxyDraft, loginNetwork, noAutoOpen, usesExternalBrowser }
   const callbackType = progress.callbackInput ?? method?.callbackInput ?? 'url'
   // 桌面端与网页端统一使用表单内嵌回调输入区，与托管网页登录保持一致体验。
   const manualWaiting = (active || preserveOnHide)
@@ -331,7 +357,7 @@ export function DynamicProviderBlock({
           try {
             const result = await startLogin(provider, undefined, mode, undefined, {
               methodIndex: current.method.methodIndex, inputs, locale: window.wbI18n?.locale() || 'zh-CN',
-              proxy: readProxyDraft(current.proxyDraft), requestId,
+              proxy: readProxyDraft(current.proxyDraft), requestId, loginNetwork: current.loginNetwork,
               autoOpenBrowser: mode === 'external' ? !current.noAutoOpen : true,
             })
             if (owner.managed && result.managedLogin !== true) throw new Error(t('账号保存未确认，请查询本次状态；不会再次保存。'))
@@ -689,7 +715,7 @@ export function DynamicProviderBlock({
       popup.location.replace(valid)
       return
     }
-    await openExternal(valid)
+    await openLoginLink(valid)
   }
 
   function startFlow(): void {
@@ -906,8 +932,8 @@ export function DynamicProviderBlock({
             return
           }
           if (!owned?.bridge?.openReleasePage) throw new Error('external_browser_unavailable')
-          await owned.bridge.openReleasePage(url)
-        } : openExternal}
+          await openLoginLink(url)
+        } : openLoginLink}
         managed={managed} openEmbedded={async (flow, interaction) => {
           if (!managed?.current() || !owned?.bridge?.openManagedLogin) throw new DOMException('请求已取消', 'AbortError')
           await owned.bridge.openManagedLogin(flow, interaction)
@@ -922,6 +948,10 @@ export function DynamicProviderBlock({
       </Alert> : null}
       {resolvedPrompts.error ? <Alert variant='destructive'><AlertDescription>{resolvedPrompts.error}</AlertDescription></Alert> : null}
       {method.reason ? <Alert variant='warning'><AlertDescription>{method.reason}</AlertDescription></Alert> : null}
+      {networkEnabled && method.type === 'oauth' && <LoginNetwork
+        value={loginNetwork} onChange={setLoginNetwork} disabled={locked || loginView.waiting}
+        options={[{value: 'default', label: t('默认网络（跟随系统）')},
+          {value: 'wifi', label: t('Wi-Fi 物理直连 · 21021')}, ...loginPools]} />}
       <PluginLoginBrowser method={method} provider={provider} desktop={isDesktop}
         value={mode} onChange={setMode} disabled={locked || loginView.waiting} />
       {(usesExternalBrowser || Boolean(loginView.waiting && progress.active && progress.provider === provider && (nextAuthUrl || progress.authUrl))) && !progress.managedLogin ? (

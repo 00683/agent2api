@@ -92,6 +92,22 @@ export function PluginLoginFields({ method, values, onChange, prefix, disabled, 
   })}</div>
 }
 
+export function LoginNetwork({value, onChange, disabled, options}: {
+  value: string
+  onChange: (value: string) => void
+  disabled: boolean
+  options: {value: string; label: string}[]
+}) {
+  return <div className="plugin-login-browser">
+    <Label>{t('登录网络')}</Label>
+    <SearchableSelect className="plugin-login-select" value={value} onValueChange={onChange}
+      disabled={disabled} searchable={options.length > 8}
+      displayValue={options.find(o => o.value === value)?.label || t('出口不可用，请重新选择')}
+      options={options} />
+    <small>{t('仅用于本次登录窗口，不改变账号的转发网络。')}</small>
+  </div>
+}
+
 export function PluginLoginBrowser({ method, provider, desktop, value, onChange, disabled }: {
   method: Method
   provider: string
@@ -109,7 +125,7 @@ export function PluginLoginBrowser({ method, provider, desktop, value, onChange,
     <SegmentedControl className='plugin-login-browser-choice' aria-label={t('网页登录的打开方式')}
       value={embeddedOnly ? 'embedded' : value} disabled={disabled} onValueChange={onChange}
       options={[{ value: 'embedded', label: t('内置窗口') },
-        { value: 'external', label: t('系统浏览器') }]} />
+        { value: 'external', label: typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent) ? t('独立 Edge') : t('系统浏览器') }]} />
   </div>
 }
 
