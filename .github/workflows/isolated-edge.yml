@@ -1,7 +1,7 @@
 name: Isolated Edge gateway
 on:
   push:
-    branches: [fix/isolated-edge-379-20261230]
+    branches: [fix/isolated-edge-379-20261230-build]
 permissions:
   contents: read
 jobs:
