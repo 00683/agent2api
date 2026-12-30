@@ -1,0 +1,56 @@
+name: Agent2API Windows isolated upgrade build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-tauri/src-tauri -> ../../target
+          key: isolated-edge-windows
+      - name: Verify version and rebuild frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix desktop-tauri/ui-kit ci
+          npm --prefix desktop-tauri/ui-islands ci
+          npm --prefix desktop-tauri/mobile ci
+          npm --prefix desktop-tauri/ui-islands run build
+          npm --prefix desktop-tauri/mobile run build
+      - name: Build official release-profile Windows executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix desktop-tauri ci
+          npm --prefix desktop-tauri run build -- --no-bundle --ci -- --locked
+      - name: Record checksum, commit and version
+        shell: pwsh
+        run: |
+          $exe = Get-Item target/release/agent2api.exe
+          $record = [ordered]@{
+            baseVersion = '3.7.9'
+            feature = 'login-network-embedded-edge'
+            commit = (git rev-parse HEAD).Trim()
+            sha256 = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            bytes = $exe.Length
+            productVersion = $exe.VersionInfo.ProductVersion
+            buildProfile = 'release'
+          }
+          $record | ConvertTo-Json | Set-Content -Encoding utf8 isolated-edge-build.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: isolated-edge-gateway-windows
+          path: |
+            target/release/agent2api.exe
+            isolated-edge-build.json
+          if-no-files-found: error
+          retention-days: 7
