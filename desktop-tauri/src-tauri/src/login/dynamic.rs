@@ -364,6 +364,7 @@ pub(super) fn is_fatal_cookie_read_error(message: &str) -> bool {
 pub(super) async fn run_dynamic_login(
     app: &AppHandle, target: &LoginTarget, provider: &str, flow: &str, auth_url: &str, mode: &str,
     auto_open_browser: bool, social_restore: bool, started: &Value, instructions: &str,
+    login_route: Option<url::Url>,
 ) -> Result<Value, String> {
     let mut profile = None;
     let mut window = None;
@@ -427,6 +428,13 @@ pub(super) async fn run_dynamic_login(
         if mode == "external" {
             let mut browser_opened = false;
             if auto_open_browser && std::env::var("WORKBUDDY_SKIP_OPEN_BROWSER").as_deref() != Ok("1") {
+                #[cfg(windows)]
+                if target.is_remote() {
+                    open_in_browser(auth_url)?;
+                } else {
+                    crate::login_profile::open_isolated_edge(auth_url, login_route.clone())?;
+                }
+                #[cfg(not(windows))]
                 open_in_browser(auth_url)?;
                 browser_opened = true;
             }
@@ -567,6 +575,10 @@ pub(super) async fn run_dynamic_login(
             } else if enable_social_restore {
                 built.initialization_script_for_all_frames(social_restore_script())
             } else { built };
+            let built = match login_route {
+                Some(proxy) => built.proxy_url(proxy),
+                None => built,
+            };
             let built = built.build().map_err(|_| "打开登录窗口失败")?;
             let handle = app.clone();
             let state = flow.to_string();
